@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClassPulse 2027 — 課堂點名與即時互動系統</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- Firebase v10 Compat SDK -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <style>
+    body {
+      background-color: #f7f6f2;
+      color: #2c2c2a;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
+    }
+    .muji-card {
+      background: #ffffff;
+      border: 1px solid #e5e2d9;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.03);
+    }
+    .muji-btn { transition: all 0.15s ease; }
+    .muji-btn:active { transform: scale(0.98); }
+    .bar-fill { transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+    @keyframes popIn {
+      0% { transform: scale(0.92); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .pop-in { animation: popIn 0.25s ease-out forwards; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 頂部導覽列 -->
+  <header class="bg-[#ffffff] border-b border-[#e5e2d9] px-5 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded bg-[#7f1d1d] text-white flex items-center justify-center font-bold text-sm tracking-wider">CP</div>
+      <div>
+        <h1 class="text-base font-bold tracking-wide text-[#2c2c2a] flex items-center gap-2">
+          ClassPulse 2027
+          <span id="conn-badge" class="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-[#fef3c7] text-[#92400e]">單機模式</span>
+        </h1>
+        <p class="text-[11px] text-[#78716c]">Developer: Dr. Yu-Li Lin (STUST BA)</p>
+      </div>
+    </div>
+
+    <div id="header-controls" class="flex flex-wrap items-center gap-2">
+      <button onclick="openConfigModal()" class="muji-btn px-2.5 py-1.5 text-xs font-medium rounded border border-[#d6d3cb] bg-white text-[#44403c] hover:bg-[#f0eee8]">
+        ⚙ 雲端設定
+      </button>
+      <div class="inline-flex rounded-md border border-[#d6d3cb] p-0.5 bg-[#f7f6f2]">
+        <button id="mode-teacher" onclick="switchMode('teacher')" class="px-3 py-1.5 text-xs font-semibold rounded bg-white text-[#2c2c2a] shadow-sm">
+          老師端
+        </button>
+        <button id="mode-student" onclick="switchMode('student')" class="px-3 py-1.5 text-xs font-medium rounded text-[#78716c] hover:text-[#2c2c2a]">
+          學生端
+        </button>
+      </div>
+      <button onclick="exportCSV()" class="muji-btn px-3 py-1.5 text-xs font-semibold rounded border border-[#7f1d1d] text-[#7f1d1d] hover:bg-[#7f1d1d] hover:text-white">
+        匯出 CSV
+      </button>
+    </div>
+  </header>
+
+  <!-- ==================== 老師端介面 ==================== -->
+  <main id="teacher-view" class="flex-1 max-w-6xl w-full mx-auto p-6 space-y-6">
+    <!-- 分頁與課程代碼 -->
+    <div class="flex flex-wrap items-center justify-between gap-4 border-b border-[#e5e2d9] pb-3">
+      <div class="flex flex-wrap gap-2">
+        <button onclick="switchTab('attendance')" id="tab-attendance" class="tab-btn px-4 py-2 text-sm font-semibold rounded-md bg-[#2c2c2a] text-white">
+          1. 動態點名 (<span id="badge-count">0</span>)
+        </button>
+        <button onclick="switchTab('poll')" id="tab-poll" class="tab-btn px-4 py-2 text-sm font-medium rounded-md text-[#57534e] hover:bg-[#eae8e1]">
+          2. 選擇題投票
+        </button>
+        <button onclick="switchTab('wall')" id="tab-wall" class="tab-btn px-4 py-2 text-sm font-medium rounded-md text-[#57534e] hover:bg-[#eae8e1]">
+          3. 討論牆 (<span id="wall-count">0</span>)
+        </button>
+        <button onclick="switchTab('picker')" id="tab-picker" class="tab-btn px-4 py-2 text-sm font-medium rounded-md text-[#57534e] hover:bg-[#eae8e1]">
+          4. 隨機抽點
+        </button>
+      </div>
+
+      <div class="flex items-center gap-2 text-xs text-[#78716c]">
+        <span>課程代碼：</span>
+        <input id="session-id-input" type="text" value="MKT2027" class="w-24 rounded border border-[#d6d3cb] px-2 py-1 text-xs font-mono font-bold text-[#2c2c2a] bg-white">
+        <button onclick="connectSession()" class="px-2.5 py-1 rounded bg-[#2c2c2a] text-white text-xs font-medium hover:bg-[#7f1d1d]">套用</button>
+        <button onclick="addMockStudents()" class="px-2.5 py-1 rounded border border-[#d6d3cb] bg-white hover:bg-[#f0eee8] text-[#44403c]">+ 模擬 5 人</button>
+      </div>
+    </div>
+
+    <!-- Tab 1: 動態點名 -->
+    <section id="panel-attendance" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="lg:col-span-5 muji-card rounded-xl p-6 flex flex-col items-center text-center">
+        <span class="text-xs font-semibold tracking-widest text-[#7f1d1d] uppercase mb-1">Live Check-in</span>
+        <h2 class="text-lg font-bold mb-4">請學生掃描 QR Code 簽到</h2>
+
+        <div id="qrcode" class="p-4 bg-white border border-[#e5e2d9] rounded-lg mb-4"></div>
+
+        <div class="w-full max-w-xs space-y-2">
+          <div class="flex items-center justify-between text-xs text-[#78716c]">
+            <span>防代簽動態驗證碼</span>
+            <span><strong id="countdown">15</strong> 秒後更新</span>
+          </div>
+          <div class="text-4xl font-mono font-bold tracking-[0.25em] text-[#7f1d1d] py-2 bg-[#faf9f5] rounded-lg border border-[#e5e2d9]" id="live-code">----</div>
+          <div class="w-full h-1.5 bg-[#eae8e1] rounded-full overflow-hidden">
+            <div id="countdown-bar" class="h-full bg-[#7f1d1d] transition-all duration-1000 ease-linear" style="width: 100%;"></div>
+          </div>
+        </div>
+        <button onclick="refreshCode()" class="mt-4 text-xs underline text-[#78716c] hover:text-[#2c2c2a]">手動立即更新驗證碼</button>
+      </div>
+
+      <div class="lg:col-span-7 muji-card rounded-xl p-6 flex flex-col">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-lg font-bold">已簽到名單</h2>
+          <span class="px-3 py-1 rounded-full bg-[#f0eee8] text-xs font-semibold">
+            實到人數：<span id="att-count" class="text-[#7f1d1d] text-sm">0</span> 人
+          </span>
+        </div>
+
+        <div class="flex-1 overflow-y-auto max-h-[380px] border border-[#e5e2d9] rounded-lg">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-[#faf9f5] border-b border-[#e5e2d9] text-xs text-[#78716c] sticky top-0">
+              <tr>
+                <th class="py-2.5 px-4">#</th>
+                <th class="py-2.5 px-4">學號</th>
+                <th class="py-2.5 px-4">姓名</th>
+                <th class="py-2.5 px-4">簽到時間</th>
+              </tr>
+            </thead>
+            <tbody id="att-tbody" class="divide-y divide-[#f0eee8]">
+              <tr>
+                <td colspan="4" class="py-12 text-center text-[#a8a29e] text-xs">等待學生掃碼簽到中…</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: 選擇題投票 -->
+    <section id="panel-poll" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="lg:col-span-5 muji-card rounded-xl p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-bold">題目設定</h2>
+          <button onclick="pushPollToCloud()" class="muji-btn px-3 py-1.5 text-xs font-semibold rounded bg-[#2c2c2a] text-white hover:bg-[#7f1d1d]">
+            發布至手機
+          </button>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-[#78716c] mb-1">題目內容</label>
+          <textarea id="poll-question-input" rows="3" class="w-full rounded-lg border border-[#d6d3cb] p-2.5 text-sm focus:outline-none focus:border-[#2c2c2a]">在消費者行為中，當顧客因「認知失調」而事後尋找支持資訊，這通常發生在哪一個階段？</textarea>
+        </div>
+        <div class="space-y-2 text-sm">
+          <div class="flex items-center gap-2"><span class="w-6 font-bold text-[#78716c]">A</span><input id="opt-a-input" type="text" value="問題確認" class="flex-1 rounded border border-[#d6d3cb] px-2.5 py-1.5 text-sm"></div>
+          <div class="flex items-center gap-2"><span class="w-6 font-bold text-[#78716c]">B</span><input id="opt-b-input" type="text" value="資訊搜尋" class="flex-1 rounded border border-[#d6d3cb] px-2.5 py-1.5 text-sm"></div>
+          <div class="flex items-center gap-2"><span class="w-6 font-bold text-[#78716c]">C</span><input id="opt-c-input" type="text" value="方案評估" class="flex-1 rounded border border-[#d6d3cb] px-2.5 py-1.5 text-sm"></div>
+          <div class="flex items-center gap-2"><span class="w-6 font-bold text-[#78716c]">D</span><input id="opt-d-input" type="text" value="購後行為" class="flex-1 rounded border border-[#d6d3cb] px-2.5 py-1.5 text-sm"></div>
+        </div>
+        <div class="flex items-center justify-between pt-2">
+          <label class="text-xs text-[#78716c]">正確答案：
+            <select id="poll-answer" class="ml-1 rounded border border-[#d6d3cb] px-2 py-1 text-xs font-bold text-[#2c2c2a]">
+              <option value="A">A</option><option value="B">B</option><option value="C">C</option><option value="D" selected>D</option>
+            </select>
+          </label>
+          <div class="flex gap-2">
+            <button onclick="resetPoll()" class="muji-btn px-3 py-1.5 text-xs rounded border border-[#d6d3cb] hover:bg-[#f0eee8]">重設票數</button>
+            <button onclick="toggleRevealAnswer()" id="btn-reveal" class="muji-btn px-3 py-1.5 text-xs font-semibold rounded bg-[#7f1d1d] text-white">公布正解</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="lg:col-span-7 muji-card rounded-xl p-6 flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-semibold tracking-widest text-[#7f1d1d] uppercase">Live Polling</span>
+            <span class="text-xs text-[#78716c]">總作答數：<strong id="poll-total" class="text-[#2c2c2a] text-sm">0</strong></span>
+          </div>
+          <h3 id="poll-question-display" class="text-lg font-bold mb-6 leading-relaxed"></h3>
+          <div id="poll-bars" class="space-y-4"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: 簡答／討論牆 -->
+    <section id="panel-wall" class="hidden muji-card rounded-xl p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#f0eee8] pb-3">
+        <div>
+          <span class="text-xs font-semibold tracking-widest text-[#7f1d1d] uppercase">Live Discussion Wall</span>
+          <h2 class="text-lg font-bold">學生即時想法與提問</h2>
+        </div>
+        <button onclick="clearWall()" class="px-3 py-1.5 text-xs rounded border border-[#d6d3cb] hover:bg-[#f0eee8] text-[#57534e]">
+          清空討論牆
+        </button>
+      </div>
+      <div id="wall-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 min-h-[180px]">
+        <div class="col-span-full py-12 text-center text-[#a8a29e] text-xs">尚未收到學生留言…</div>
+      </div>
+    </section>
+
+    <!-- Tab 4: 隨機抽點 -->
+    <section id="panel-picker" class="hidden muji-card rounded-xl p-10 text-center max-w-2xl mx-auto">
+      <span class="text-xs font-semibold tracking-widest text-[#7f1d1d] uppercase">Random Picker</span>
+      <h2 class="text-xl font-bold mt-1 mb-6">從已簽到名單隨機抽點</h2>
+
+      <div class="py-12 px-6 bg-[#faf9f5] border-2 border-dashed border-[#d6d3cb] rounded-xl mb-6">
+        <div class="text-4xl font-bold tracking-wider text-[#2c2c2a]" id="picker-name">等待抽籤</div>
+        <div class="text-sm font-mono text-[#78716c] mt-2" id="picker-id">—</div>
+      </div>
+
+      <button onclick="pickRandomStudent()" class="muji-btn px-8 py-3 rounded-lg bg-[#2c2c2a] text-white font-semibold text-sm hover:bg-[#7f1d1d]">
+        開始隨機抽點
+      </button>
+    </section>
+  </main>
+
+  <!-- ==================== 學生端手機介面 ==================== -->
+  <main id="student-view" class="hidden flex-1 max-w-md w-full mx-auto p-5">
+    <div class="muji-card rounded-2xl p-6 space-y-6">
+      <div class="text-center border-b border-[#f0eee8] pb-4">
+        <span class="text-[11px] font-semibold tracking-widest text-[#7f1d1d] uppercase">Student Mobile View</span>
+        <h2 class="text-lg font-bold mt-1">課程：<span id="stu-course-label" class="font-mono">MKT2027</span></h2>
+      </div>
+
+      <!-- 簽到區塊 -->
+      <div class="space-y-3">
+        <div class="text-xs font-bold text-[#57534e]">一、課堂簽到</div>
+        <input id="stu-id" type="text" placeholder="學號（例：4B170001）" class="w-full rounded-lg border border-[#d6d3cb] px-3 py-2 text-sm">
+        <input id="stu-name" type="text" placeholder="姓名（例：陳小明）" class="w-full rounded-lg border border-[#d6d3cb] px-3 py-2 text-sm">
+        <input id="stu-code" type="text" placeholder="投影幕 4 碼驗證碼" maxlength="4" class="w-full rounded-lg border border-[#d6d3cb] px-3 py-2 text-sm font-mono tracking-widest">
+        <button id="btn-stu-checkin" onclick="studentCheckIn()" class="muji-btn w-full py-2.5 rounded-lg bg-[#2c2c2a] text-white font-semibold text-sm hover:bg-[#7f1d1d]">
+          送出簽到
+        </button>
+        <p id="stu-att-msg" class="text-xs text-center font-medium min-h-[1rem]"></p>
+      </div>
+
+      <hr class="border-[#e5e2d9]">
+
+      <!-- 選擇題區塊 -->
+      <div class="space-y-3">
+        <div class="text-xs font-bold text-[#57534e]">二、即時選擇題</div>
+        <p id="stu-poll-q" class="text-sm font-medium leading-relaxed text-[#2c2c2a]"></p>
+        <div id="stu-poll-options" class="grid grid-cols-1 gap-2"></div>
+        <p id="stu-poll-msg" class="text-xs text-center font-medium min-h-[1rem]"></p>
+      </div>
+
+      <hr class="border-[#e5e2d9]">
+
+      <!-- 討論牆留言 -->
+      <div class="space-y-3">
+        <div class="text-xs font-bold text-[#57534e]">三、傳送想法至討論牆（匿名）</div>
+        <textarea id="stu-wall-input" rows="2" placeholder="輸入你的想法或問題…" class="w-full rounded-lg border border-[#d6d3cb] px-3 py-2 text-sm"></textarea>
+        <button onclick="studentPostWall()" class="muji-btn w-full py-2 rounded-lg border border-[#2c2c2a] text-[#2c2c2a] font-semibold text-sm hover:bg-[#2c2c2a] hover:text-white">
+          送出留言
+        </button>
+        <p id="stu-wall-msg" class="text-xs text-center font-medium min-h-[1rem]"></p>
+      </div>
+    </div>
+  </main>
+
+  <!-- ==================== 雲端設定彈窗 ==================== -->
+  <div id="config-modal" class="hidden fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-lg w-full p-6 space-y-4 shadow-xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold">Firebase 雲端連線設定</h3>
+        <button onclick="closeConfigModal()" class="text-[#78716c] hover:text-[#2c2c2a] text-lg">×</button>
+      </div>
+      <p class="text-xs text-[#57534e] leading-relaxed">
+        請貼上從 Firebase Console 取得的 JSON 格式 <code>firebaseConfig</code>（儲存於您的瀏覽器本機，重整後自動生效）。留空並儲存則切換回單機模式。
+      </p>
+      <textarea id="config-textarea" rows="7" placeholder='{
+  "apiKey": "...",
+  "authDomain": "...",
+  "projectId": "...",
+  "storageBucket": "...",
+  "messagingSenderId": "...",
+  "appId": "..."
+}' class="w-full font-mono text-xs border border-[#d6d3cb] rounded-lg p-3 focus:outline-none focus:border-[#2c2c2a]"></textarea>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeConfigModal()" class="px-4 py-2 text-xs rounded border border-[#d6d3cb]">取消</button>
+        <button onclick="saveConfig()" class="px-4 py-2 text-xs font-semibold rounded bg-[#2c2c2a] text-white hover:bg-[#7f1d1d]">儲存並重新載入</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // ★ 可選：若要固定寫死給全班學生直接連，請把 Firebase Config 填在這裡 ★
+    // =========================================================================
+    const DEFAULT_FIREBASE_CONFIG = {
+      apiKey: "",
+      authDomain: "",
+      projectId: "",
+      storageBucket: "",
+      messagingSenderId: "",
+      appId: ""
+    };
+
+    // 優先讀取使用者在「⚙ 雲端設定」儲存的 Config，否則使用上方預設值
+    let activeConfig = DEFAULT_FIREBASE_CONFIG;
+    try {
+      const saved = localStorage.getItem("cp_firebase_config");
+      if (saved) activeConfig = JSON.parse(saved);
+    } catch (e) {}
+
+    let db = null;
+    if (activeConfig && activeConfig.apiKey && activeConfig.projectId) {
+      firebase.initializeApp(activeConfig);
+      db = firebase.firestore();
+      const badge = document.getElementById("conn-badge");
+      badge.textContent = "雲端即時連線";
+      badge.className = "px-2 py-0.5 text-[10px] font-semibold rounded-full bg-[#d1fae5] text-[#065f46]";
+    }
+
+    // ---------- 全域狀態 ----------
+    let sessionId = "MKT2027";
+    let currentCode = "";
+    let countdown = 15;
+    let attendance = [];
+    let wallPosts = [];
+    let votes = { A: 0, B: 0, C: 0, D: 0 };
+    let pollData = {
+      question: "在消費者行為中，當顧客因「認知失調」而事後尋找支持資訊，這通常發生在哪一個階段？",
+      options: { A: "問題確認", B: "資訊搜尋", C: "方案評估", D: "購後行為" },
+      answer: "D",
+      pollVersion: 1
+    };
+    let revealAnswer = false;
+    let unsubAtt = null, unsubPoll = null, unsubWall = null, unsubSession = null;
+
+    let deviceId = localStorage.getItem("cp_device_id");
+    if (!deviceId) {
+      deviceId = "dev_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      localStorage.setItem("cp_device_id", deviceId);
+    }
+
+    // ---------- 初始化 ----------
+    function init() {
+      const params = new URLSearchParams(window.location.search);
+      const urlSession = params.get("session");
+      const urlCode = params.get("code");
+
+      document.getElementById("stu-id").value = localStorage.getItem("cp_stu_id") || "";
+      document.getElementById("stu-name").value = localStorage.getItem("cp_stu_name") || "";
+
+      if (urlSession) {
+        sessionId = urlSession.toUpperCase();
+        document.getElementById("session-id-input").value = sessionId;
+        document.getElementById("stu-course-label").textContent = sessionId;
+        if (urlCode) document.getElementById("stu-code").value = urlCode;
+        switchMode("student");
+        document.getElementById("header-controls").classList.add("hidden");
+      } else {
+        refreshCode();
+        setInterval(() => {
+          countdown--;
+          if (countdown <= 0) refreshCode();
+          document.getElementById("countdown").textContent = countdown;
+          document.getElementById("countdown-bar").style.width = `${(countdown / 15) * 100}%`;
+        }, 1000);
+      }
+
+      connectSession();
+      renderPoll();
+      renderWall();
+    }
+
+    function connectSession() {
+      sessionId = (document.getElementById("session-id-input").value || "MKT2027").trim().toUpperCase();
+      document.getElementById("stu-course-label").textContent = sessionId;
+      if (!db) return;
+
+      [unsubAtt, unsubPoll, unsubWall, unsubSession].forEach(fn => fn && fn());
+      const ref = db.collection("sessions").doc(sessionId);
+
+      unsubSession = ref.onSnapshot(doc => {
+        if (!doc.exists) return;
+        const data = doc.data();
+        if (data.liveCode) currentCode = data.liveCode;
+        if (data.poll) { pollData = data.poll; renderPoll(); }
+      });
+
+      unsubAtt = ref.collection("attendance").orderBy("timestamp", "asc").onSnapshot(snap => {
+        attendance = snap.docs.map(d => d.data());
+        renderAttendance();
+      });
+
+      unsubPoll = ref.collection("votes").onSnapshot(snap => {
+        votes = { A: 0, B: 0, C: 0, D: 0 };
+        snap.docs.forEach(d => {
+          const v = d.data();
+          if (v.pollVersion === pollData.pollVersion && votes[v.choice] !== undefined) votes[v.choice]++;
+        });
+        renderPoll();
+      });
+
+      unsubWall = ref.collection("wall").orderBy("timestamp", "desc").onSnapshot(snap => {
+        wallPosts = snap.docs.map(d => d.data());
+        renderWall();
+      });
+    }
+
+    function refreshCode() {
+      currentCode = String(Math.floor(1000 + Math.random() * 9000));
+      countdown = 15;
+      document.getElementById("live-code").textContent = currentCode;
+      document.getElementById("countdown").textContent = countdown;
+      document.getElementById("countdown-bar").style.width = "100%";
+
+      if (db) {
+        db.collection("sessions").doc(sessionId).set({ liveCode: currentCode }, { merge: true });
+      }
+
+      const qrContainer = document.getElementById("qrcode");
+      qrContainer.innerHTML = "";
+      const baseUrl = window.location.protocol.startsWith("http")
+        ? window.location.href.split("?")[0]
+        : "https://z5astust.github.io/2027/";
+      const qrUrl = `${baseUrl}?session=${encodeURIComponent(sessionId)}&code=${currentCode}`;
+      new QRCode(qrContainer, { text: qrUrl, width: 180, height: 180, colorDark: "#2c2c2a", colorLight: "#ffffff" });
+    }
+
+    // ---------- 介面切換 ----------
+    function switchMode(mode) {
+      const isTeacher = mode === "teacher";
+      document.getElementById("teacher-view").classList.toggle("hidden", !isTeacher);
+      document.getElementById("student-view").classList.toggle("hidden", isTeacher);
+      document.getElementById("mode-teacher").className = isTeacher
+        ? "px-3 py-1.5 text-xs font-semibold rounded bg-white text-[#2c2c2a] shadow-sm"
+        : "px-3 py-1.5 text-xs font-medium rounded text-[#78716c] hover:text-[#2c2c2a]";
+      document.getElementById("mode-student").className = !isTeacher
+        ? "px-3 py-1.5 text-xs font-semibold rounded bg-white text-[#2c2c2a] shadow-sm"
+        : "px-3 py-1.5 text-xs font-medium rounded text-[#78716c] hover:text-[#2c2c2a]";
+      if (!isTeacher) renderPoll();
+    }
+
+    function switchTab(tab) {
+      ['attendance', 'poll', 'wall', 'picker'].forEach(t => {
+        document.getElementById(`panel-${t}`).classList.toggle('hidden', t !== tab);
+        document.getElementById(`tab-${t}`).className = t === tab
+          ? "tab-btn px-4 py-2 text-sm font-semibold rounded-md bg-[#2c2c2a] text-white"
+          : "tab-btn px-4 py-2 text-sm font-medium rounded-md text-[#57534e] hover:bg-[#eae8e1]";
+      });
+    }
+
+    // ---------- 點名 ----------
+    function renderAttendance() {
+      const tbody = document.getElementById("att-tbody");
+      document.getElementById("att-count").textContent = attendance.length;
+      document.getElementById("badge-count").textContent = attendance.length;
+      if (attendance.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="py-12 text-center text-[#a8a29e] text-xs">等待學生掃碼簽到中…</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = attendance.map((s, idx) => `
+        <tr class="pop-in hover:bg-[#faf9f5]">
+          <td class="py-2.5 px-4 text-xs text-[#78716c]">${idx + 1}</td>
+          <td class="py-2.5 px-4 font-mono font-medium">${s.id}</td>
+          <td class="py-2.5 px-4 font-medium">${s.name}</td>
+          <td class="py-2.5 px-4 text-xs text-[#78716c] font-mono">${s.time}</td>
+        </tr>
+      `).reverse().join("");
+    }
+
+    async function studentCheckIn() {
+      const id = document.getElementById("stu-id").value.trim().toUpperCase();
+      const name = document.getElementById("stu-name").value.trim();
+      const code = document.getElementById("stu-code").value.trim();
+      const msg = document.getElementById("stu-att-msg");
+
+      if (!id || !name || !code) {
+        msg.textContent = "請填寫完整學號、姓名與 4 碼驗證碼。";
+        msg.className = "text-xs text-center font-medium text-[#991b1b]";
+        return;
+      }
+      if (code !== currentCode) {
+        msg.textContent = `驗證碼錯誤或已過期，請查看投影幕最新代碼。`;
+        msg.className = "text-xs text-center font-medium text-[#991b1b]";
+        return;
+      }
+
+      localStorage.setItem("cp_stu_id", id);
+      localStorage.setItem("cp_stu_name", name);
+      const now = new Date().toLocaleTimeString("zh-TW", { hour12: false });
+      const record = { id, name, time: now, deviceId, timestamp: Date.now() };
+
+      if (db) {
+        try {
+          await db.collection("sessions").doc(sessionId).collection("attendance").doc(deviceId).set(record);
+          msg.textContent = `✓ 已成功簽到！（${now}）`;
+          msg.className = "text-xs text-center font-medium text-[#065f46]";
+          document.getElementById("btn-stu-checkin").disabled = true;
+          document.getElementById("btn-stu-checkin").classList.add("opacity-50");
+        } catch (err) {
+          msg.textContent = "連線失敗：" + err.message;
+          msg.className = "text-xs text-center font-medium text-[#991b1b]";
+        }
+      } else {
+        if (!attendance.some(s => s.id === id)) { attendance.push(record); renderAttendance(); }
+        msg.textContent = `✓ 單機模擬簽到成功！（${now}）`;
+        msg.className = "text-xs text-center font-medium text-[#065f46]";
+      }
+    }
+
+    function addMockStudents() {
+      const samples = [["4B170012","林怡君"],["4B170025","王俊傑"],["4B170038","張雅婷"],["4B170041","黃冠宇"],["4B170056","吳佩珊"]];
+      const now = new Date().toLocaleTimeString("zh-TW", { hour12: false });
+      samples.forEach(([id, name]) => {
+        if (!attendance.some(s => s.id === id)) attendance.push({ id, name, time: now });
+      });
+      renderAttendance();
+    }
+
+    // ---------- 選擇題投票 ----------
+    function renderPoll() {
+      const total = Object.values(votes).reduce((a, b) => a + b, 0);
+      document.getElementById("poll-question-display").textContent = pollData.question;
+      document.getElementById("poll-total").textContent = total;
+      document.getElementById("stu-poll-q").textContent = pollData.question;
+
+      document.getElementById("poll-bars").innerHTML = ['A','B','C','D'].map(k => {
+        const pct = total === 0 ? 0 : Math.round((votes[k] / total) * 100);
+        const isCorrect = revealAnswer && k === pollData.answer;
+        return `
+          <div>
+            <div class="flex justify-between text-sm mb-1">
+              <span class="font-medium ${isCorrect ? 'text-[#065f46] font-bold' : ''}">${k}. ${pollData.options[k]} ${isCorrect ? '✓ 正解' : ''}</span>
+              <span class="font-mono text-xs text-[#78716c]">${votes[k]} 票 (${pct}%)</span>
+            </div>
+            <div class="w-full h-7 bg-[#f0eee8] rounded-md overflow-hidden">
+              <div class="bar-fill h-full rounded-md ${isCorrect ? 'bg-[#059669]' : 'bg-[#2c2c2a]'}" style="width: ${pct}%"></div>
+            </div>
+          </div>`;
+      }).join("");
+
+      document.getElementById("stu-poll-options").innerHTML = ['A','B','C','D'].map(k => `
+        <button onclick="studentVote('${k}')" class="muji-btn text-left px-4 py-2.5 rounded-lg border border-[#d6d3cb] hover:border-[#2c2c2a] hover:bg-[#faf9f5] text-sm font-medium">
+          <span class="inline-block w-6 font-bold text-[#7f1d1d]">${k}</span> ${pollData.options[k]}
+        </button>`).join("");
+    }
+
+    async function pushPollToCloud() {
+      pollData = {
+        question: document.getElementById("poll-question-input").value,
+        options: {
+          A: document.getElementById("opt-a-input").value,
+          B: document.getElementById("opt-b-input").value,
+          C: document.getElementById("opt-c-input").value,
+          D: document.getElementById("opt-d-input").value,
+        },
+        answer: document.getElementById("poll-answer").value,
+        pollVersion: (pollData.pollVersion || 0) + 1
+      };
+      revealAnswer = false;
+      document.getElementById("btn-reveal").textContent = "公布正解";
+      if (db) await db.collection("sessions").doc(sessionId).set({ poll: pollData }, { merge: true });
+      renderPoll();
+      alert("題目已發布至所有學生手機！");
+    }
+
+    async function studentVote(choice) {
+      const msg = document.getElementById("stu-poll-msg");
+      if (db) {
+        await db.collection("sessions").doc(sessionId).collection("votes").doc(`${pollData.pollVersion}_${deviceId}`).set({
+          choice, pollVersion: pollData.pollVersion, timestamp: Date.now()
+        });
+      } else {
+        votes[choice]++;
+        renderPoll();
+      }
+      msg.textContent = `✓ 已送出選項 ${choice}！`;
+      msg.className = "text-xs text-center font-medium text-[#065f46]";
+    }
+
+    function toggleRevealAnswer() {
+      revealAnswer = !revealAnswer;
+      document.getElementById("btn-reveal").textContent = revealAnswer ? "隱藏正解" : "公布正解";
+      renderPoll();
+    }
+
+    function resetPoll() { pushPollToCloud(); }
+
+    // ---------- 討論牆 ----------
+    function renderWall() {
+      document.getElementById("wall-count").textContent = wallPosts.length;
+      const grid = document.getElementById("wall-grid");
+      if (wallPosts.length === 0) {
+        grid.innerHTML = `<div class="col-span-full py-12 text-center text-[#a8a29e] text-xs">尚未收到學生留言…</div>`;
+        return;
+      }
+      grid.innerHTML = wallPosts.map(p => `
+        <div class="pop-in p-4 rounded-lg bg-[#faf9f5] border border-[#e5e2d9] flex flex-col justify-between gap-2">
+          <p class="text-sm text-[#2c2c2a] leading-relaxed whitespace-pre-wrap">${escapeHtml(p.text)}</p>
+          <span class="text-[11px] font-mono text-[#a8a29e] self-end">${p.time}</span>
+        </div>`).join("");
+    }
+
+    async function studentPostWall() {
+      const input = document.getElementById("stu-wall-input");
+      const msg = document.getElementById("stu-wall-msg");
+      const text = input.value.trim();
+      if (!text) return;
+      const now = new Date().toLocaleTimeString("zh-TW", { hour12: false });
+      const post = { text, time: now, timestamp: Date.now() };
+      if (db) {
+        await db.collection("sessions").doc(sessionId).collection("wall").add(post);
+      } else {
+        wallPosts.unshift(post);
+        renderWall();
+      }
+      input.value = "";
+      msg.textContent = "✓ 已送出至討論牆！";
+      msg.className = "text-xs text-center font-medium text-[#065f46]";
+    }
+
+    function clearWall() {
+      wallPosts = [];
+      renderWall();
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({ "&":"&","<":"<",">":">",'"':""","'":"'" }[m]));
+    }
+
+    // ---------- 隨機抽點 ----------
+    function pickRandomStudent() {
+      const nameEl = document.getElementById("picker-name");
+      const idEl = document.getElementById("picker-id");
+      if (attendance.length === 0) {
+        nameEl.textContent = "名單為空";
+        idEl.textContent = "請先進行點名";
+        return;
+      }
+      let ticks = 0;
+      const timer = setInterval(() => {
+        const s = attendance[Math.floor(Math.random() * attendance.length)];
+        nameEl.textContent = s.name;
+        idEl.textContent = s.id;
+        ticks++;
+        if (ticks > 16) {
+          clearInterval(timer);
+          nameEl.className = "text-5xl font-bold tracking-wider text-[#7f1d1d] pop-in";
+        }
+      }, 65);
+      nameEl.className = "text-4xl font-bold tracking-wider text-[#2c2c2a]";
+    }
+
+    // ---------- 雲端設定 Modal ----------
+    function openConfigModal() {
+      document.getElementById("config-textarea").value = localStorage.getItem("cp_firebase_config") || "";
+      document.getElementById("config-modal").classList.remove("hidden");
+    }
+    function closeConfigModal() {
+      document.getElementById("config-modal").classList.add("hidden");
+    }
+    function saveConfig() {
+      const raw = document.getElementById("config-textarea").value.trim();
+      if (!raw) {
+        localStorage.removeItem("cp_firebase_config");
+        location.reload();
+        return;
+      }
+      try {
+        JSON.parse(raw);
+        localStorage.setItem("cp_firebase_config", raw);
+        location.reload();
+      } catch (e) {
+        alert("JSON 格式有誤，請檢查引號與逗號是否完整。");
+      }
+    }
+
+    // ---------- 匯出 CSV ----------
+    function exportCSV() {
+      const rows = [["學號", "姓名", "簽到時間"]];
+      attendance.forEach(s => rows.push([s.id, s.name, s.time]));
+      const csv = "\uFEFF" + rows.map(r => r.join(",")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ClassPulse_${sessionId}_${new Date().toISOString().slice(0,10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    init();
+  </script>
+</body>
+</html>
